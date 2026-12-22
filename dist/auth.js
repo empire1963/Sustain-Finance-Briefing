@@ -154,6 +154,10 @@ export function createReaderAuth({
     if (result.error) throw result.error;
     return result.data;
   }
+  async function resendConfirmation(email) {
+    const result = await readyClient().auth.resend({type: 'signup', email, options: {emailRedirectTo: origin + '/'}});
+    if (result.error) throw result.error;
+  }
   async function signOut() {
     if (!client) return;
     signingOut = true;
@@ -182,7 +186,7 @@ export function createReaderAuth({
     if (result.error) throw result.error;
   }
   return {
-    initialize, snapshot, request, signIn, signUp, signOut, resetPassword, updatePassword,
+    initialize, snapshot, request, signIn, signUp, resendConfirmation, signOut, resetPassword, updatePassword,
     isCurrent: version => version === epoch,
     dispose() { subscription?.unsubscribe(); if (expiryTimer !== null) cancel(expiryTimer); invalidate(); },
   };

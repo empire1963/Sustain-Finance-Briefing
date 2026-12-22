@@ -72,9 +72,11 @@ test('local HTTP server adapts real requests through Supabase Auth and scoped da
         return send([row]);
       }
       if (url.pathname === '/rest/v1/sustain_reader_preferences' && req.method === 'POST') {
-        assert.equal(body.user_id, USER_A);
         assert.equal(url.searchParams.get('on_conflict'), 'user_id');
-        prefs.set(body.user_id, body.preferences);
+        const creating = req.headers.prefer?.includes('resolution=ignore-duplicates');
+        if (creating) assert.ok([USER_A, USER_B].includes(body.user_id));
+        else assert.equal(body.user_id, USER_A);
+        if (!creating || !prefs.has(body.user_id)) prefs.set(body.user_id, body.preferences);
         return send(null, 204);
       }
       const id = url.searchParams.get('user_id')?.replace(/^eq\./, '');
@@ -166,10 +168,13 @@ test('local HTTP server adapts real requests through Supabase Auth and scoped da
 
   const preferences = { topics: ['ESG policy'], regions: ['Europe'], sort: 'newest', openBriefing: true };
   await api('preferences', { method: 'PUT', body: preferences, headers: { Origin: 'https://evil.example' }, status: 403 });
-  assert.equal(prefs.size, 0);
+  assert.equal(prefs.size, 1);
+  assert.deepEqual(prefs.get(USER_A), { topics: [], regions: [], sort: 'impact', openBriefing: false });
   await api('preferences', { method: 'PUT', body: preferences });
   assert.deepEqual((await api('me')).preferences, preferences);
   assert.equal((await api('me', { token: 'reader-b' })).preferences.openBriefing, false);
+  assert.equal(prefs.size, 2);
+  assert.deepEqual(prefs.get(USER_A), preferences);
 
   const first = await api('saved', { method: 'POST', body: { url: articleUrl } });
   const again = await api('saved', { method: 'POST', body: { url: articleUrl } });

@@ -1,5 +1,7 @@
 # Reader database setup
 
+After `reader-setup.sql`, apply [reader-profiles.sql](./reader-profiles.sql) once in the dedicated Sustain project. It creates a private profile in `sustain_reader_preferences` on email confirmation and fills missing rows for existing verified readers. It does not overwrite preferences, copy email addresses, change who can sign in or grant browser access to the tables. The verified `/api/me` endpoint also creates a missing row on first read, including after a temporary database failure.
+
 Use the **existing Supabase project that runs Sustain's news collector**. Run [`reader-setup.sql`](./reader-setup.sql) in that project's SQL Editor, then follow the Vercel deployment instructions in the export's top-level documentation. Re-running the reader script preserves saved data and reapplies this script's policies and function.
 
 This adds two reader tables and one save function. It does not change `sustain_sources`, `sustain_collector`, the collector Edge Function, Vault secrets, or its 15-minute Cron schedule. Do not rerun `cloud/schema.sql` or create a second collector for this migration. A different Supabase project needs the collector deployed and collecting successfully before the reader setup can be used.

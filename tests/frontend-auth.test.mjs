@@ -18,6 +18,7 @@ function harness({initial = userSession(), publicNews = false, configStatus = 20
     refreshSession:async()=>{sdkCalls.push(['refresh']);emit('TOKEN_REFRESHED',userSession(active.user.id,'new-token'));return {data:{session:active},error:null};},
     signInWithPassword:async input=>{sdkCalls.push(['signin',input]);emit('SIGNED_IN',userSession());return {data:{session:active},error:null};},
     signUp:async input=>{sdkCalls.push(['signup',input]);return {data:{session:null},error:null};},
+    resend:async input=>{sdkCalls.push(['resend',input]);return {error:null};},
     signOut:async input=>{sdkCalls.push(['signout',input]);if(signout)return signout();emit('SIGNED_OUT',null);return {error:null};},
     resetPasswordForEmail:async(...input)=>{sdkCalls.push(['reset',...input]);return {error:null};},
     updateUser:async input=>{sdkCalls.push(['update',input]);return {data:{user:active?.user},error:null};},
@@ -167,6 +168,9 @@ test('email auth and recovery use SDK methods and return to the same origin',asy
   const signedUp=await h.auth.signUp('reader@example.test','example-password');
   assert.equal(signedUp.session,null);
   assert.deepEqual(h.sdkCalls.at(-1),['signup',{email:'reader@example.test',password:'example-password',options:{emailRedirectTo:'https://sustain.example.test/'}}]);
+  await h.auth.resendConfirmation('reader@example.test');
+  assert.deepEqual(h.sdkCalls.at(-1),['resend',{type:'signup',email:'reader@example.test',options:{emailRedirectTo:'https://sustain.example.test/'}}]);
+  assert.equal(h.auth.snapshot().user,null);
   await h.auth.resetPassword('reader@example.test');
   assert.deepEqual(h.sdkCalls.at(-1),['reset','reader@example.test',{redirectTo:'https://sustain.example.test/'}]);
   h.emit('PASSWORD_RECOVERY',userSession());

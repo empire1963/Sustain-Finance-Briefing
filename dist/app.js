@@ -110,6 +110,8 @@ function renderAuth(){
   byId('auth-status').textContent=signedIn?authState.user.email||'Signed in':authState.status==='loading'?'Checking sign-in…':authState.status==='unavailable'?'Sign-in unavailable':authState.status==='signout_error'?'Sign-out incomplete':authState.publicNews?'Browsing as a guest':'Not signed in';
   byId('auth-button').hidden=signedIn||authState.status==='signout_error';
   byId('auth-button').disabled=authState.status==='loading';
+  byId('signup-button').hidden=signedIn||!authState.configured||authState.status==='signout_error';
+  byId('profile-button').hidden=!signedIn;
   byId('signout-button').hidden=!signedIn&&authState.status!=='signout_error';
   byId('signout-button').textContent=authState.status==='signout_error'?'Retry sign out':'Sign out';
 }
@@ -148,7 +150,7 @@ function openAuth(mode='signin'){
   if(!['signin','signup','reset','update'].includes(mode))mode='signin';
   if(mode==='update'&&(!recoveryPending||!authState.user))mode='reset';
   const titles={signin:'Welcome back to Sustain.',signup:'Create your reading account.',reset:'Reset your password.',update:'Choose a new password.'};
-  const descriptions={signin:'Sign in with your email and password. Your reading list and interests follow your account.',signup:'Save stories and choose the topics you follow. Access to a private reading room is managed by its owner.',reset:'Enter your email to request a password-reset link.',update:'Set a new password for your account to finish the reset.'};
+  const descriptions={signin:'Sign in with your email and password. Your reading list and interests follow your account.',signup:'Confirm your email to create your private reader profile. You can then save stories and choose the topics you follow.'+(authState.publicNews?'':' The owner controls access to this private reading room.'),reset:'Enter your email to request a password-reset link.',update:'Set a new password for your account to finish the reset.'};
   const buttons={signin:'Sign in',signup:'Create account',reset:'Send reset link',update:'Save new password'};
   byId('info-dialog').dataset.kind='auth';
   byId('dialog-title').textContent=titles[mode];
@@ -156,16 +158,36 @@ function openAuth(mode='signin'){
   if(!byId('info-dialog').open)byId('info-dialog').showModal();
   byId('auth-form')?.querySelector('input')?.focus();
 }
+function showConfirmation(email){
+  byId('dialog-title').textContent='Check your inbox.';
+  byId('dialog-content').innerHTML=`
+    <p>Follow the link in your confirmation email to finish creating your profile. If you already confirmed your email, sign in.</p>
+    <form id="auth-form" data-mode="resend">
+      <label class="auth-field">Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+      <p id="auth-message" class="auth-message" role="status" aria-live="polite">Check your spam folder before requesting another email.</p>
+      <button class="primary-button" type="submit">Resend confirmation</button>
+    </form>
+    <div class="auth-links"><button data-auth="signin">Sign in</button><button data-auth="signup">Start again</button></div>`;
+  byId('auth-form').elements.email.value=email;
+  byId('dialog-content').querySelector('[data-auth="signin"]').focus();
+}
 async function submitAuth(form){
   const mode=form.dataset.mode,button=form.querySelector('button[type="submit"]'),message=form.querySelector('#auth-message');
   const fields=new FormData(form),email=String(fields.get('email')||'').trim(),password=String(fields.get('password')||'');
   const label=button.textContent;button.disabled=true;button.textContent='Please wait…';message.textContent='';message.classList.remove('status-error');
   try{
     if(mode==='signin'){await auth.signIn(email,password);if(form.isConnected)byId('info-dialog').close();}
-    else if(mode==='signup'){const data=await auth.signUp(email,password);if(form.isConnected){form.reset();message.textContent=data.session?'Your account is ready.':'Check your inbox for an account-confirmation link, then return here to sign in. If you already have an account, sign in instead.';}}
+    else if(mode==='signup'){const data=await auth.signUp(email,password);if(form.isConnected){form.reset();if(data.session)byId('info-dialog').close();else showConfirmation(email);}}
+    else if(mode==='resend'){await auth.resendConfirmation(email);if(form.isConnected)message.textContent='If this account is awaiting confirmation, look for a new link in your inbox.';}
     else if(mode==='reset'){await auth.resetPassword(email);if(form.isConnected){message.textContent='If this email can receive a reset link, it will arrive shortly. Check your inbox and spam folder.';form.reset();}}
     else if(mode==='update'){await auth.updatePassword(password);recoveryPending=false;if(form.isConnected)byId('info-dialog').close();readerNotice('Your password has been updated.');}
-  }catch(error){if(form.isConnected&&!(error instanceof StaleSessionError)){message.textContent=error.message||'The request could not be completed. Please try again.';message.classList.add('status-error');}}
+  }catch(error){
+    if(form.isConnected&&!(error instanceof StaleSessionError)){
+      if(mode==='signin'&&error.code==='email_not_confirmed'){showConfirmation(email);return;}
+      message.textContent=error.status===429?'Too many requests. Please wait before trying again.':error.message||'The request could not be completed. Please try again.';
+      message.classList.add('status-error');
+    }
+  }
   finally{if(form.isConnected){button.disabled=false;button.textContent=label;}}
 }
 function syncControls(){for(const key of ['region','sort','source','days','impact'])byId(key).value=state[key];byId('search').value=state.query;}
@@ -203,7 +225,7 @@ async function loadReader(){
   readerLoading=true;readerError='';
   try{const data=await api('/api/me');if(!auth.isCurrent(version)||request!==readerRequest)return;saved=data.saved;preferences=data.preferences;readerReady=true;readerNotice('');if(!viewChosen){view=preferences.openBriefing?'briefing':'all';state.sort=preferences.sort;syncControls();}}
   catch(error){if(!auth.isCurrent(version)||request!==readerRequest||error instanceof StaleSessionError)return;readerReady=false;saved=[];preferences=defaultPreferences();readerError=error.message;readerNotice(error.message,true);}
-  finally{if(auth.isCurrent(version)&&request===readerRequest){readerLoading=false;render();}}
+  finally{if(auth.isCurrent(version)&&request===readerRequest){readerLoading=false;render();if(byId('info-dialog').open&&byId('info-dialog').dataset.kind==='preferences')openPreferences();}}
 }
 async function toggleSaved(button){
   if(!authState.user){openAuth();return;}
@@ -219,8 +241,13 @@ async function toggleSaved(button){
 function openPreferences(){
   if(!authState.user){openAuth();return;}
   byId('info-dialog').dataset.kind='preferences';
-  byId('dialog-title').textContent='Make Sustain yours.';
-  byId('dialog-content').innerHTML=!readerReady?`<p>${escape(readerError||'Your preferences are not available yet. Please try again.')}</p><button class="primary-button" data-reader-retry>Try again</button><button class="auth-link" data-switch-account>Use another account</button>`:`<p>Choose what belongs in your daily briefing. Leave a group empty to include everything. All news stays available in the full feed.</p><form id="preferences-form"><fieldset><legend>Topics</legend>${topics.map(t=>`<label class="check-label"><input type="checkbox" name="topics" value="${escape(t)}" ${preferences.topics.includes(t)?'checked':''}> ${escape(t)}</label>`).join('')}</fieldset><fieldset><legend>Regions</legend>${regions.map(r=>`<label class="check-label"><input type="checkbox" name="regions" value="${escape(r)}" ${preferences.regions.includes(r)?'checked':''}> ${escape(r)}</label>`).join('')}</fieldset><label class="preference-sort">Default sort<select name="sort"><option value="impact" ${preferences.sort==='impact'?'selected':''}>Importance first</option><option value="newest" ${preferences.sort==='newest'?'selected':''}>Newest first</option></select></label><label class="check-label"><input type="checkbox" name="openBriefing" ${preferences.openBriefing?'checked':''}> Open Sustain with my daily briefing</label><p class="preference-note">Your choices and saved stories follow your account. The briefing appears here in Sustain; email delivery is not enabled.</p><p id="preferences-error" class="status-error" role="status"></p><button class="primary-button" type="submit">Save preferences</button></form>`;
+  byId('dialog-title').textContent='My profile';
+  if(readerLoading){
+    byId('dialog-content').innerHTML='<p role="status">Loading your profile…</p>';
+    if(!byId('info-dialog').open)byId('info-dialog').showModal();
+    return;
+  }
+  byId('dialog-content').innerHTML=!readerReady?`<p>${escape(readerError||'Your preferences are not available yet. Please try again.')}</p><button class="primary-button" data-reader-retry>Try again</button><button class="auth-link" data-switch-account>Use another account</button>`:`<p class="profile-summary"><strong>${escape(authState.user.email||'Signed in')}</strong><br>${saved.length} saved ${saved.length===1?'story':'stories'}</p><p>Choose what belongs in your daily briefing. Leave a group empty to include everything.</p><form id="preferences-form"><fieldset><legend>Topics</legend>${topics.map(t=>`<label class="check-label"><input type="checkbox" name="topics" value="${escape(t)}" ${preferences.topics.includes(t)?'checked':''}> ${escape(t)}</label>`).join('')}</fieldset><fieldset><legend>Regions</legend>${regions.map(r=>`<label class="check-label"><input type="checkbox" name="regions" value="${escape(r)}" ${preferences.regions.includes(r)?'checked':''}> ${escape(r)}</label>`).join('')}</fieldset><label class="preference-sort">Default sort<select name="sort"><option value="impact" ${preferences.sort==='impact'?'selected':''}>Importance first</option><option value="newest" ${preferences.sort==='newest'?'selected':''}>Newest first</option></select></label><label class="check-label"><input type="checkbox" name="openBriefing" ${preferences.openBriefing?'checked':''}> Open Sustain with my daily briefing</label><p class="preference-note">Your choices and saved stories follow your account. The briefing appears here in Sustain; email delivery is not enabled.</p><p id="preferences-error" class="status-error" role="status"></p><button class="primary-button" type="submit">Save preferences</button></form>`;
   if(!byId('info-dialog').open)byId('info-dialog').showModal();
 }
 document.addEventListener('submit',async event=>{
@@ -314,7 +341,7 @@ document.addEventListener('click',event=>{
   if(target.hasAttribute('data-preferences'))openPreferences();
   if(target.hasAttribute('data-save'))toggleSaved(target);
   if(target.dataset.calendar)exportDeadline(target.dataset.calendar);
-  if(target.hasAttribute('data-reader-retry')){const version=authState.epoch;loadReader().then(()=>{if(auth.isCurrent(version)&&byId('info-dialog').open&&byId('info-dialog').dataset.kind==='preferences')openPreferences();});}
+  if(target.hasAttribute('data-reader-retry'))loadReader();
   if(target.dataset.topic){state.topic=target.dataset.topic;visibleCount=20;render();}
   if(target.dataset.impact){state.impact=state.impact===target.dataset.impact?'all':target.dataset.impact;byId('impact').value=state.impact;visibleCount=20;render();byId('news').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});}
   if(target.hasAttribute('data-reset'))reset();
